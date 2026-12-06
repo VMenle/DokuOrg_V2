@@ -650,6 +650,14 @@ body{background:var(--bg);color:var(--text);font-family:var(--body);font-size:15
             </div>
 
             <div class="card">
+              <div class="card-title" style="margin-bottom:10px;">Personen-Kürzel</div>
+              <p style="font-size:13px;color:#8ba4b8;margin-bottom:10px;line-height:1.5;">Bei Arbeit, Bank &amp; Finanzen und Versicherungen hängt das Kürzel direkt an der Kategorie (z. B. ArbeitV_Entgelt_Abrechnung, gemeinsam: VersicherungenVS_…) statt den Namen hinten anzufügen.</p>
+              <div class="fg"><label for="kuerzelInput">Name=Kürzel, kommagetrennt</label><input type="text" id="kuerzelInput" placeholder="Volker=V, Sonja=S"></div>
+              <button class="btn btn-primary btn-sm" id="saveKuerzelBtn">Speichern</button>
+              <div id="kuerzelHint" style="margin-top:8px;font-size:12px;color:#8ba4b8;font-family:var(--mono);"></div>
+            </div>
+
+            <div class="card">
               <div class="card-title" style="margin-bottom:10px;">Protokoll</div>
               <p style="font-size:13px;color:#8ba4b8;margin-bottom:12px;">Aktuell <span id="logCount" style="color:#f0ebe5;font-weight:700;">0</span> Einträge gespeichert (max. 200).</p>
               <button class="btn btn-danger btn-sm" id="clearLogBtn">🗑 Protokoll leeren</button>
@@ -733,7 +741,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--body);font-size:15
 // Kein SECRET im Frontend. Kein lokaler Algorithmus.
 // ══════════════════════════════════════════════
 const SUPABASE_VALIDATE_URL = 'https://qvvsuksdribtjkplaynu.supabase.co/functions/v1/validate-license';
-const APP_VERSION = '2026-12-04.2';
+const APP_VERSION = '2026-12-06.1';
 const GEMINI_REQUEST_DELAY_MS = 4200; // Gemini Free Tier: max 15 Req/Min → min. 4s Abstand
 
 // ── KI-Modell (in den Einstellungen wählbar) ──
@@ -1775,7 +1783,11 @@ function showPage(id, btn) {
   if (btn) btn.classList.add('active');
   if (id === 'dashboard') { renderDashboard(); renderFolderView(); }
   if (id === 'queue') unklarAbgleich();
-  if (id === 'einstellungen') { initKonfidenzSlider(); renderRegeln(); modellAuswahlFuellen(); anbieterAnzeigen(); }
+  if (id === 'einstellungen') {
+    initKonfidenzSlider(); renderRegeln(); modellAuswahlFuellen(); anbieterAnzeigen();
+    const ki = document.getElementById('kuerzelInput');
+    if (ki) ki.value = personenKuerzelListe().map(p => p.name + '=' + p.kuerzel).join(', ');
+  }
   if (id === 'versicherungen' && typeof renderVersicherungen === 'function') renderVersicherungen();
 }
 
@@ -2076,7 +2088,7 @@ async function processFile(item) {
   const schonDrin = objekt && artRoh.replace(/[^A-Za-z0-9ÄÖÜäöü]/g, '').toLowerCase().includes(objekt.toLowerCase());
   const art = cleanPart([artRoh, schonDrin ? '' : objekt].filter(Boolean).join(' '), 30);
   const typ = cleanPart(parsed.dokumenttyp || '');
-  let person = cleanPart(parsed.person || '');
+  let person = String(parsed.person || '').trim().substring(0, 60);
   const konfidenz = parseInt(parsed.konfidenz) || 0;
   const steuer = !!parsed.steuer_relevant;
 
@@ -2085,7 +2097,7 @@ async function processFile(item) {
   const regel = regelId ? regeln.find(r => r.aktiv && r.id === regelId) : null;
   if (regel && categories.some(k => k.name === regel.kategorie)) {
     kategorie = regel.kategorie;
-    if (regel.person) person = cleanPart(regel.person);
+    if (regel.person) person = String(regel.person).trim();
   }
   const details = {
     art, doktyp: typ, person,
@@ -3053,7 +3065,7 @@ function deactivateLicense() {
     ['ds_queue','ds_log','ds_categories','ds_api_key','ds_workspace_name',
      'ds_categories_version','ds_konfidenz','ds_folder_consent',
      'ds_regeln','ds_korrekturen','ds_verarbeitet',
-     'ds_haushalt','ds_policen','ds_vs_werte','ds_vs_gelesen','ds_vs_erledigt','ds_vs_ausstehend','ds_claude_key','ds_ki_anbieter','ds_claude_modell','ds_gemini_modell','ds_gemini_modelle'].forEach(k => localStorage.removeItem(k));
+     'ds_haushalt','ds_policen','ds_vs_werte','ds_vs_gelesen','ds_vs_erledigt','ds_vs_ausstehend','ds_claude_key','ds_ki_anbieter','ds_claude_modell','ds_gemini_modell','ds_gemini_modelle','ds_personen_kuerzel'].forEach(k => localStorage.removeItem(k));
     queue = []; log = []; categories = []; regeln = []; korrekturen = [];
     toast('Alle Daten gelöscht', 'ok');
   } else {
@@ -3260,7 +3272,7 @@ function buildPrompt(cats, dateiName) {
     '- art: Unterkategorie (KFZ, Leben, Haftpflicht, Strom, Wasser, Gehalt, Kranken usw.)\n' +
     '- objekt: betroffenes Fahrzeug, kurz – Kfz-Kennzeichen OHNE Ortskennung und ohne Leer-/Trennzeichen (Kennzeichen „AA-VS 1006“ → „VS1006“, „AA-VM 720“ → „VM720“); gilt für alle Dokumente zu einem Fahrzeug (Versicherung, Steuer, Werkstatt); sonst leer\n' +
     '- dokumenttyp: Rechnung, Versicherungsschein, Mahnung, Vertrag, Bescheid, Kontoauszug, Quittung, Garantiebeleg, Anleitung, Gehaltsabrechnung\n' +
-    '- person: Vorname + erster Buchstabe Nachname ohne Trenner (z.B. "Volker Moos" → "VolkerM"); sonst leer\n' +
+    '- person: Vorname + erster Buchstabe Nachname ohne Trenner (z.B. "Volker Moos" → "VolkerM"); betrifft das Dokument mehrere Personen gemeinsam (gemeinsamer Vertrag, gemeinsames Konto, beide Versicherte), alle mit Komma getrennt (z.B. "VolkerM, SonjaM"); sonst leer\n' +
     '- datum: Belegdatum (YYYYMMDD) – NICHT heute – aus dem Dokument lesen\n' +
     '- steuer_relevant: Prüfe pro Kategorie:\n' +
     '  Versicherungen: true bei Kranken, Pflege, Rente, Riester, Rürup, Haftpflicht (privat), BU, anteiliger Lebens-/Rechtsschutz/KFZ\n' +
@@ -3306,10 +3318,39 @@ function namensStamm(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/(en|n|e|s)$/, '');
 }
 
+// ── Personen-Kürzel: bei diesen Kategorien hängt das Kürzel an der Kategorie statt der Name hinten ──
+const KUERZEL_KATEGORIEN = ['Arbeit', 'Bank & Finanzen', 'Versicherungen'];
+const STANDARD_KUERZEL = [{name: 'Volker', kuerzel: 'V'}, {name: 'Sonja', kuerzel: 'S'}];
+function personenKuerzelListe() {
+  const l = _loadSafe('ds_personen_kuerzel', null);
+  return Array.isArray(l) ? l : STANDARD_KUERZEL;
+}
+// "VolkerM, SonjaM" → {kuerzel: 'VS', rest: ''}; Reihenfolge wie in der Kürzel-Liste, Unbekannte bleiben im Rest
+function personenAufteilen(person) {
+  const liste = personenKuerzelListe();
+  const treffer = new Set(), rest = [];
+  for (const teil of String(person || '').split(/\s*(?:[,;&+\/]|\bund\b)\s*/i).map(t => t.trim()).filter(Boolean)) {
+    const vorname = teil.split(/\s+/)[0].toLowerCase();
+    const p = liste.find(x => x.name && vorname.startsWith(x.name.toLowerCase()));
+    if (p) treffer.add(p.name); else rest.push(teil);
+  }
+  const kuerzel = liste.filter(x => treffer.has(x.name)).map(x => x.kuerzel).join('');
+  return {kuerzel, rest: rest.join(', ')};
+}
+
 function buildName(datum, katName, art, typ, person, ext) {
+  let katTeil = cleanPart(katName, 40);
+  const kat = categories.find(k => k.name === katName);
+  if (KUERZEL_KATEGORIEN.includes(katName)) {
+    const {kuerzel, rest} = personenAufteilen(person);
+    if (kuerzel) {
+      katTeil = cleanPart(kat ? kat.folderName : katName, 40) + kuerzel; // Bank & Finanzen → BankV
+      person = rest;
+    }
+  }
   const teile = [];
   const staemme = [];
-  for (const t of [cleanPart(katName,40), cleanPart(art,30), cleanPart(typ,30), cleanPart(person,30)]) {
+  for (const t of [katTeil, cleanPart(art,30), cleanPart(typ,30), cleanPart(person,30)]) {
     if (!t) continue;
     const st = namensStamm(t);
     if (st && staemme.includes(st)) continue; // wiederholt Kategorie oder vorherigen Teil
@@ -3689,6 +3730,17 @@ document.addEventListener('DOMContentLoaded', function() {
   document.getElementById('saveKonfidenzBtn')?.addEventListener('click', saveKonfidenz);
   document.getElementById('updateApiKeyBtn')?.addEventListener('click', updateApiKey);
   document.getElementById('saveModellBtn')?.addEventListener('click', speichereModell);
+  document.getElementById('saveKuerzelBtn')?.addEventListener('click', () => {
+    const hint = document.getElementById('kuerzelHint');
+    const liste = [];
+    for (const paar of document.getElementById('kuerzelInput').value.split(',').map(x => x.trim()).filter(Boolean)) {
+      const m = paar.match(/^([A-Za-zÄÖÜäöüß-]+)\s*=\s*([A-Za-z]{1,3})$/);
+      if (!m) { hint.textContent = '⚠ „' + paar + '“ verstehe ich nicht – Format: Volker=V'; return; }
+      liste.push({name: m[1], kuerzel: m[2].toUpperCase()});
+    }
+    localStorage.setItem('ds_personen_kuerzel', JSON.stringify(liste));
+    hint.textContent = '✓ Gespeichert: ' + (liste.map(p => p.name + '=' + p.kuerzel).join(', ') || 'keine Kürzel');
+  });
   document.getElementById('saveAnbieterBtn')?.addEventListener('click', speichereAnbieter);
   document.getElementById('kiAnbieterSelect')?.addEventListener('change', e => {
     document.getElementById('claudeBereich').style.display = e.target.value === 'claude' ? '' : 'none';
